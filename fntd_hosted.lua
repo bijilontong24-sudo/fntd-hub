@@ -8,7 +8,7 @@ local CONFIG = {
     Version     = "1.0.0",
     -- hosted mode: put the raw link of this file here, then Auto Execute reloads it from the link after a teleport.
     -- Leave empty to use the local file below instead.
-    LoaderURL   = "",
+    LoaderURL   = "https://raw.githubusercontent.com/bijilontong24-sudo/fntd-hub/refs/heads/main/fntd_hosted.lua",
     ScriptFile  = "fntd_macro.lua",   -- this file's name, so it can restart itself after a teleport
     Folder      = "FNTD_Macros",
 
