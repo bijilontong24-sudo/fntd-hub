@@ -5,7 +5,8 @@
 -- Untested in game. Using macros or executors can get an account banned.
 
 local CONFIG = {
-    Version     = "1.0.0",
+    GameName    = "FNTD Legacy",      -- shown under the title
+    Version     = "1.0.2",
     -- hosted mode: put the raw link of this file here, then Auto Execute reloads it from the link after a teleport.
     -- Leave empty to use the local file below instead.
     LoaderURL   = "https://raw.githubusercontent.com/bijilontong24-sudo/fntd-hub/refs/heads/main/fntd_hosted.lua",
@@ -34,6 +35,7 @@ local CONFIG = {
 
     AutoReplay  = true,
     AutoExecute = true,
+    AutoMinimize = true,              -- start minimized after a rejoin / teleport
     AutoGifts   = false,              -- claim playtime gifts when they are ready
     AutoPass    = false,              -- claim battlepass rewards (free track)
     PassMaxLevel = 100,               -- tries levels 1 up to this one, so future seasons with more levels still work
@@ -71,7 +73,7 @@ local function note(text)
     end
     if CONFIG.Log and text ~= lastLog then
         lastLog = text
-        print("[FNTD] " .. text)
+        print("[Lontong] " .. text)
     end
 end
 
@@ -109,7 +111,7 @@ note("loading game data...")
 -- settings are remembered between sessions
 local SETTINGS_FILE = CONFIG.Folder .. "/settings.json"
 local SAVED_KEYS = { "AutoVote", "Game", "Night", "Difficulty", "AutoPlay", "MacroName", "PlaybackMode",
-    "AutoSpeed", "Speed", "AutoSell", "SellWaves", "AutoReplay", "AutoExecute", "AutoGifts", "AutoPass", "FPSBoost", "AntiAFK" }
+    "AutoSpeed", "Speed", "AutoSell", "SellWaves", "AutoReplay", "AutoExecute", "AutoMinimize", "AutoGifts", "AutoPass", "FPSBoost", "AntiAFK" }
 local function ensureFolder()
     pcall(function() if type(makefolder) == "function" and not isfolder(CONFIG.Folder) then makefolder(CONFIG.Folder) end end)
 end
@@ -183,8 +185,12 @@ if CONFIG.Window then
     gui.Parent = parent
 
     local win = Instance.new("Frame")
-    win.Size = UDim2.fromOffset(580, 400)
-    win.Position = UDim2.new(0.5, -290, 0.5, -200)
+    -- fit the screen: never bigger than the viewport (small screens and phones)
+    local viewport = (workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize) or Vector2.new(1280, 720)
+    local WIN_W = math.max(300, math.min(580, viewport.X - 30))
+    local WIN_H = math.max(200, math.min(400, viewport.Y - 30))
+    win.Size = UDim2.fromOffset(WIN_W, WIN_H)
+    win.Position = UDim2.new(0.5, -WIN_W / 2, 0.5, -WIN_H / 2)
     win.BackgroundColor3 = C.bg
     win.BackgroundTransparency = 0.04
     win.BorderSizePixel = 0
@@ -198,9 +204,9 @@ if CONFIG.Window then
     bar.Size = UDim2.new(1, 0, 0, 52)
     bar.BackgroundTransparency = 1
     bar.Parent = win
-    local t1 = label(bar, "FNTD Legacy Hub", 15, C.text, Enum.Font.GothamBold)
+    local t1 = label(bar, "Lontong Hub", 15, C.text, Enum.Font.GothamBold)
     t1.Position, t1.Size = UDim2.fromOffset(18, 8), UDim2.new(1, -120, 0, 20)
-    local t2 = label(bar, "Macro  v" .. CONFIG.Version, 12, C.dim)
+    local t2 = label(bar, CONFIG.GameName .. "  v" .. CONFIG.Version, 12, C.dim)
     t2.Position, t2.Size = UDim2.fromOffset(18, 28), UDim2.new(1, -120, 0, 16)
 
     local body = Instance.new("Frame")
@@ -218,7 +224,7 @@ if CONFIG.Window then
     end
     barButton("-", -70, function()
         body.Visible = not body.Visible
-        win.Size = body.Visible and UDim2.fromOffset(580, 400) or UDim2.fromOffset(580, 52)
+        win.Size = body.Visible and UDim2.fromOffset(WIN_W, WIN_H) or UDim2.fromOffset(WIN_W, 52)
     end)
     barButton("x", -36, function() gui:Destroy() end)
 
@@ -572,6 +578,7 @@ if CONFIG.Window then
             saveSettings()
             if not v and type(clear_teleport_queue) == "function" then pcall(clear_teleport_queue) end
         end)
+    configToggle(c, "Minimize On Rejoin", "Starts the window minimized at the top after a teleport or rejoin.", "AutoMinimize")
     configToggle(c, "Auto Claim Playtime Gifts", "Claims each playtime gift as soon as its timer is done.", "AutoGifts")
     configToggle(c, "Auto Claim Battlepass", "Claims every free reward you have reached.", "AutoPass")
     liveRow(c, function() return "Auto execute file: " .. (B.restartReady() and "found" or "missing") end,
@@ -635,6 +642,12 @@ if CONFIG.Window then
     liveRow(c, function() return "Note" end, function() return "Untested software. Macros and executors can get an account banned." end)
 
     showTab("Lobby")
+    -- after a rejoin the window starts minimized, tucked at the top, so it does not cover the game
+    if env.FNTD_REJOINED and CONFIG.AutoMinimize then
+        body.Visible = false
+        win.Size = UDim2.fromOffset(WIN_W, 52)
+        win.Position = UDim2.new(0.5, -WIN_W / 2, 0, 8)
+    end
     loop("windowAlive", 1, function() if not gui.Parent then env.FNTD_RUN = -1 end end)
 end
 
@@ -1147,13 +1160,13 @@ local function queueRestart()
     local check = 'local ok, d = pcall(function() return game:GetService("HttpService"):JSONDecode(readfile("'
         .. CONFIG.Folder .. '/settings.json")) end) if ok and type(d) == "table" and d.AutoExecute == false then return end '
     if CONFIG.LoaderURL ~= "" then
-        pcall(queue_on_teleport, check .. 'loadstring(game:HttpGet("' .. CONFIG.LoaderURL .. '"))()')
+        pcall(queue_on_teleport, check .. 'getgenv().FNTD_REJOINED = true loadstring(game:HttpGet("' .. CONFIG.LoaderURL .. '"))()')
         return
     end
     if type(isfile) ~= "function" or type(readfile) ~= "function" or not isfile(CONFIG.ScriptFile) then return end
     -- the queued code checks the saved setting again after the teleport, so switching Auto Execute off
     -- really stops the restart even if something was queued earlier
-    pcall(queue_on_teleport, check .. 'loadstring(readfile("' .. CONFIG.ScriptFile .. '"))()')
+    pcall(queue_on_teleport, check .. 'getgenv().FNTD_REJOINED = true loadstring(readfile("' .. CONFIG.ScriptFile .. '"))()')
 end
 queueRestart()
 player.OnTeleport:Connect(function() if alive() then queueRestart() end end)
