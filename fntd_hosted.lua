@@ -6,7 +6,7 @@
 
 local CONFIG = {
     GameName    = "FNTD Legacy",      -- shown under the title
-    Version     = "1.0.2",
+    Version     = "1.0.3",
     -- hosted mode: put the raw link of this file here, then Auto Execute reloads it from the link after a teleport.
     -- Leave empty to use the local file below instead.
     LoaderURL   = "https://raw.githubusercontent.com/bijilontong24-sudo/fntd-hub/refs/heads/main/fntd_hosted.lua",
@@ -567,6 +567,152 @@ if CONFIG.Window then
         function(v) if v ~= B.isRecording() then B.toggleRecord() end end)
     configToggle(c, "Auto Playback Every Match", nil, "AutoPlay")
     actionRow(c, "Play Macro Now", "Starts the selected macro in the current match.", "Play", function() B.playNow() end)
+
+    ---------------- Macro sharing
+    section(macros, "Share Macros")
+    c = card(macros)
+
+    local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    local B64LOOK = {}
+    for i = 1, 64 do B64LOOK[B64:byte(i)] = i - 1 end
+    local function b64encode(data)
+        local out = {}
+        for i = 1, #data, 3 do
+            local a, b, c3 = data:byte(i, i + 2)
+            local n = a * 65536 + (b or 0) * 256 + (c3 or 0)
+            local x1, x2, x3, x4 = math.floor(n / 262144) % 64, math.floor(n / 4096) % 64, math.floor(n / 64) % 64, n % 64
+            out[#out + 1] = B64:sub(x1 + 1, x1 + 1) .. B64:sub(x2 + 1, x2 + 1)
+                .. (b and B64:sub(x3 + 1, x3 + 1) or "=") .. (c3 and B64:sub(x4 + 1, x4 + 1) or "=")
+        end
+        return table.concat(out)
+    end
+    local function b64decode(text)
+        text = (text:gsub("[^%w%+/=]", ""))
+        local out = {}
+        for i = 1, #text, 4 do
+            local a, b, c3, d = text:byte(i, i + 3)
+            local n1, n2 = B64LOOK[a], B64LOOK[b or 0]
+            if not n1 or not n2 then return nil end
+            local n3 = (c3 and c3 ~= 61) and B64LOOK[c3] or nil
+            local n4 = (d and d ~= 61) and B64LOOK[d] or nil
+            local n = n1 * 262144 + n2 * 4096 + (n3 or 0) * 64 + (n4 or 0)
+            out[#out + 1] = string.char(math.floor(n / 65536) % 256)
+            if n3 then out[#out + 1] = string.char(math.floor(n / 256) % 256) end
+            if n4 then out[#out + 1] = string.char(n % 256) end
+        end
+        return table.concat(out)
+    end
+
+    local KINDS = { Place = true, Upgrade = true, Sell = true, Target = true }
+    local function validAction(a)
+        if type(a) ~= "table" or not KINDS[a.k] or type(a.n) ~= "string" then return false end
+        if a.p ~= nil then
+            if type(a.p) ~= "table" then return false end
+            for i = 1, 3 do if type(a.p[i]) ~= "number" then return false end end
+        end
+        if a.raw ~= nil then
+            if type(a.raw) ~= "table" or #a.raw > 12 then return false end
+            for _, v in ipairs(a.raw) do if type(v) ~= "number" then return false end end
+        end
+        return true
+    end
+
+    -- turns a share code (or plain macro text) into a saved macro; returns ok, name or message, step count
+    local function importMacroText(text, fallbackName)
+        if not canFiles then return false, "Executor cannot save files" end
+        text = tostring(text or ""):match("^%s*(.-)%s*$")
+        local json
+        local body = text:match("^LONTONG1:(.+)$")
+        if body then json = b64decode(body) elseif text:sub(1, 1) == "{" then json = text end
+        if not json then return false, "Not a share code" end
+        local ok, data = pcall(function() return HttpService:JSONDecode(json) end)
+        if not ok or type(data) ~= "table" or type(data.actions) ~= "table" then return false, "Not a macro" end
+        local count = #data.actions
+        if count == 0 then return false, "Macro is empty" end
+        if count > 5000 then return false, "Macro too big" end
+        for _, a in ipairs(data.actions) do
+            if not validAction(a) then return false, "Unknown action" end
+        end
+        local name = tostring(data.name or fallbackName or "Imported"):gsub("[^%w%s_%-]", ""):match("^%s*(.-)%s*$")
+        if name == "" then name = "Imported" end
+        ensureFolder()
+        local base, n = name, 2
+        while isfile(CONFIG.Folder .. "/" .. name .. ".json") do
+            name = base .. " " .. n
+            n = n + 1
+        end
+        data.name = name
+        local wrote = pcall(writefile, CONFIG.Folder .. "/" .. name .. ".json", HttpService:JSONEncode(data))
+        if not wrote then return false, "Could not save" end
+        CONFIG.MacroName = name
+        saveSettings()
+        return true, name, count
+    end
+
+    local function flash(b, text, back)
+        b.Text = text
+        task.delay(2, function() b.Text = back end)
+    end
+    local function importResult(b, back, ok, a, count)
+        flash(b, ok and ("Imported " .. count) or tostring(a), back)
+        if ok then note("imported macro '" .. a .. "' (" .. count .. " steps)") end
+    end
+
+    actionRow(c, "Copy Share Code", "Copies the selected macro as one text code you can send to anyone.", "Copy", function(b)
+        local path = CONFIG.Folder .. "/" .. currentMacro() .. ".json"
+        if not canFiles or not isfile(path) then flash(b, "No macro", "Copy") return end
+        local ok, text = pcall(readfile, path)
+        if not ok or text == "" then flash(b, "Failed", "Copy") return end
+        local code = "LONTONG1:" .. b64encode(text)
+        if type(setclipboard) == "function" then
+            pcall(setclipboard, code)
+            flash(b, "Copied", "Copy")
+        else
+            pcall(writefile, CONFIG.Folder .. "/share_code.txt", code)
+            flash(b, "Saved file", "Copy")
+        end
+        note("share code made (" .. #code .. " characters)")
+    end)
+    actionRow(c, "Save Share Code To File", "Writes the code to " .. CONFIG.Folder .. "/share_code.txt (for very long macros).", "Save", function(b)
+        local path = CONFIG.Folder .. "/" .. currentMacro() .. ".json"
+        if not canFiles or not isfile(path) then flash(b, "No macro", "Save") return end
+        local ok, text = pcall(readfile, path)
+        if ok and pcall(writefile, CONFIG.Folder .. "/share_code.txt", "LONTONG1:" .. b64encode(text)) then
+            flash(b, "Saved", "Save")
+        else
+            flash(b, "Failed", "Save")
+        end
+    end)
+
+    local pasted = ""
+    input(c, "Import Share Code", "Paste a code here, then press Import.", "Paste code", function() return pasted end, function(v) pasted = v end)
+    actionRow(c, "Import From Pasted Code", nil, "Import", function(b)
+        local ok, a, count = importMacroText(pasted)
+        if ok then pasted = "" end
+        importResult(b, "Import", ok, a, count)
+    end)
+
+    local linkText = ""
+    input(c, "Import From Link", "A raw link (GitHub, Pastebin raw) to a share code.", "https://...", function() return linkText end, function(v) linkText = v end)
+    actionRow(c, "Import From Link", nil, "Import", function(b)
+        local url = linkText:match("^%s*(.-)%s*$")
+        if not url:match("^https?://") then flash(b, "Enter a link", "Import") return end
+        b.Text = "Loading..."
+        local okGet, body = pcall(function() return game:HttpGet(url) end)
+        if not okGet then flash(b, "Download failed", "Import") return end
+        local ok, a, count = importMacroText(body)
+        if ok then linkText = "" end
+        importResult(b, "Import", ok, a, count)
+    end)
+
+    actionRow(c, "Import From File", "Put a share code in " .. CONFIG.Folder .. "/import.txt, then press Import.", "Import", function(b)
+        local path = CONFIG.Folder .. "/import.txt"
+        if not canFiles or not isfile(path) then flash(b, "No import.txt", "Import") return end
+        local okRead, body = pcall(readfile, path)
+        if not okRead then flash(b, "Read failed", "Import") return end
+        local ok, a, count = importMacroText(body)
+        importResult(b, "Import", ok, a, count)
+    end)
 
     ---------------- Misc
     local misc = addTab("Misc")
